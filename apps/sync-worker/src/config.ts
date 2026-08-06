@@ -179,7 +179,7 @@ export function todayLocal(): string {
  * A synced database: one Notion data source paired with one Todoist project.
  */
 export interface Board {
-	key: "personal" | "apartment";
+	key: "personal" | "apartment" | "doughboys";
 	/** Notion data source id (resolved lazily from env). */
 	readonly dataSourceId: string;
 	/** Todoist project new tasks are created in; null means the default Inbox. */
@@ -282,8 +282,60 @@ const apartment: Board = {
 	ownerFilter: { prop: "Owner", userId: APARTMENT_OWNER_USER_ID },
 };
 
+/** Notion user id of the person whose Doughboys tasks sync to Todoist. */
+const DOUGHBOYS_OWNER_USER_ID =
+	process.env.DOUGHBOYS_OWNER_USER_ID ??
+	"9e62ddc2-e27b-4b7f-8ab0-d06e89cd5649";
+
+/**
+ * 🪖 Doughboys Tasks — a group project database shared with several
+ * collaborators. Its collaborator-facing status options (To do /
+ * In progress / Done / Cancelled) are kept as-is; Today and Upcoming are
+ * added alongside them for the date bucketing, and "Cancelled" plays the
+ * role "Won't Do" plays on the other boards. The synced do-date is
+ * "Scheduled" (equivalent to personal's Date / a Things When date); the
+ * shared "Due Date" deadline is deliberately not synced, so the Today
+ * coupling never rewrites a deadline collaborators can see. "In progress"
+ * is an open status the sync leaves untouched (inbound writes only move a
+ * page's status on completion/reopen transitions). Like apartment, the
+ * board is inert until its data source / project ids are configured.
+ */
+const doughboys: Board = {
+	key: "doughboys",
+	get dataSourceId() {
+		return process.env.STUFF_DOUGHBOYS_DATA_SOURCE_ID ?? "";
+	},
+	get todoistProjectId() {
+		return process.env.TODOIST_DOUGHBOYS_PROJECT_ID ?? null;
+	},
+	prop: {
+		name: "Name",
+		status: "Status",
+		when: "Scheduled",
+		notes: "Notes",
+		externalId: "External ID",
+		priority: "Priority",
+		labels: "Labels",
+		owner: "Person",
+		attachments: "Attachments",
+		syncManifest: "Sync Manifest",
+	},
+	status: {
+		done: "Done",
+		cancelled: "Cancelled",
+		today: "Today",
+		// No Inbox: an undated open task lands in the board's native "To do".
+		openFor: (dueLocalDate) => {
+			if (!dueLocalDate) return "To do";
+			return dueLocalDate <= todayLocal() ? "Today" : "Upcoming";
+		},
+	},
+	automations: { inboxClearsDate: false },
+	ownerFilter: { prop: "Person", userId: DOUGHBOYS_OWNER_USER_ID },
+};
+
 /** All synced boards. */
-export const boards: Board[] = [personal, apartment];
+export const boards: Board[] = [personal, apartment, doughboys];
 
 /** Boards fully configured to sync. Used where we must not touch an inert
  * board (e.g. querying its data source). The default board (personal) needs

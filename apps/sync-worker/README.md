@@ -10,6 +10,9 @@ It syncs one or more **boards** — each a (Notion data source ⇄ Todoist proje
 - **🏠 Apartment Tasks** → a dedicated Todoist project. This database is shared with a
   collaborator, so only tasks the configured owner holds (or unowned tasks) sync to the
   user's Todoist.
+- **🪖 Doughboys Tasks** → the dedicated "Doughboys" Todoist project. A group project
+  database shared with several collaborators; same owner filter as apartment (`Person`
+  property), but it keeps its own collaborator-facing status model (see below).
 
 A board captures everything that differs between databases (`src/config.ts`): its data
 source, Todoist project, property names, status model, DB automations, and an optional
@@ -101,6 +104,25 @@ Each board pairs a Notion data source with a Todoist project (`src/config.ts`).
   completion marks the shared page `Done`, and a Todoist delete marks it `Won't Do` — both
   visible to the collaborator.
 
+**🪖 Doughboys Tasks** is a group board shared with several collaborators, so it deviates
+from the unified model where changing it would disturb them:
+
+- **Status model:** the board's native options are kept — `To do` / `In progress` /
+  `Done` / `Cancelled` — with `Today` and `Upcoming` **added** alongside for the usual
+  date bucketing (undated open task → `To do`, due today/overdue → `Today`, future →
+  `Upcoming`). `Cancelled` plays the role `Won't Do` plays elsewhere (a Todoist delete
+  lands there). `In progress` is just an open status the sync never rewrites — inbound
+  writes only move status on completion/reopen transitions.
+- **Dates:** the synced do-date is **`Scheduled`** (same semantics as personal's `Date`
+  / a Things When date), including the `Today` ⇄ due-today coupling. The shared
+  **`Due Date`** (the real deadline, which collaborators rely on) is **not synced** and
+  never rewritten by the coupling. Other Doughboys-only properties (`Area`,
+  `Workstream`, `Document`, `URL`) likewise stay Notion-only.
+- **Owner filter:** identical to apartment — only tasks whose `Person` is the
+  configured user (`DOUGHBOYS_OWNER_USER_ID`, default Amit) or that are unowned sync to
+  the user's Todoist, into the dedicated project. Tasks created from Todoist are
+  stamped with the user as `Person`.
+
 ## Loop / echo safety (learned the hard way)
 
 1. **Diff-gated writes everywhere** — handlers compute target state and skip
@@ -136,12 +158,25 @@ Apartment board (optional — until all three are set, the board is inert and on
 - `TODOIST_APARTMENT_PROJECT_ID` — the dedicated Todoist project apartment tasks live in
 - `APARTMENT_OWNER_USER_ID` — Notion user id whose apartment tasks sync (defaults to Amit's id)
 
+Doughboys board (optional — same inert-until-configured behavior):
+
+- `STUFF_DOUGHBOYS_DATA_SOURCE_ID` — data source id of 🪖 Doughboys Tasks
+- `TODOIST_DOUGHBOYS_PROJECT_ID` — the "Doughboys" Todoist project id
+- `DOUGHBOYS_OWNER_USER_ID` — Notion user id whose doughboys tasks sync (defaults to Amit's id)
+
 The 🏠 Apartment Tasks database must first be upgraded (in the Notion UI) to carry the rich
 schema: `Date` (date), `Notes` (rich_text), `External ID` (rich_text), `Priority` (select
 P1/P2/P3), `Labels` (multi_select), and `Status` options `Not started` / `Today` / `Upcoming`
 / `Done` / `Won't Do` (status-property option names are matched **exactly**, including case —
 see `src/config.ts`). The worker's Notion connection must also be granted access to that
 database.
+
+The 🪖 Doughboys Tasks database likewise needs the sync properties added — `Scheduled`
+(date), `External ID` (rich_text), `Priority` (select P1/P2/P3), `Labels` (multi_select),
+`Attachments` (files & media), `Sync Manifest` (rich_text) — plus `Today` and `Upcoming`
+**added** to its existing Status options (do not rename `To do` / `In progress` / `Done` /
+`Cancelled`; collaborators use them). The worker's Notion connection must be granted access
+to this database too.
 
 ## Operating it
 
@@ -184,3 +219,12 @@ two never disagree. Option/status names are matched exactly — keep them in syn
 
 Do **not** add an Inbox-clears-date automation to the apartment board — it has no `Inbox`
 status and the worker is configured `inboxClearsDate: false`.
+
+**🪖 Doughboys Tasks** — only two, both scoped to `Scheduled` (never `Due Date`):
+- **Status = Today → Scheduled = Today**
+- **Future Scheduled → Status = Upcoming** — optional; skip it if collaborators setting a
+  future `Scheduled` on an `In progress` task shouldn't have its status flipped. The worker
+  does not depend on it (inbound bucketing only applies to the owner's tasks on
+  create/reopen).
+
+No Inbox rule here either (`inboxClearsDate: false`), and nothing may write `Due Date`.
